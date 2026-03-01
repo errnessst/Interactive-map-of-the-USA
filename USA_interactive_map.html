@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Server Placement — US Map</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: #0f1117;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      color: #e1e4e8;
+    }
+    .map-widget {
+      width: 920px;
+      background: #161b22;
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 14px;
+      overflow: hidden;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.45), 0 0 0 1px rgba(255,255,255,0.03) inset;
+    }
+    .map-widget__header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 20px;
+      border-bottom: 1px solid rgba(255,255,255,0.06);
+      background: rgba(22,27,34,0.8);
+      backdrop-filter: blur(12px);
+    }
+    .map-widget__header-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .map-widget__dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: #3fb950;
+      box-shadow: 0 0 6px rgba(63,185,80,0.4);
+    }
+    .map-widget__title {
+      font-size: 14px;
+      font-weight: 600;
+      color: #e1e4e8;
+      letter-spacing: -0.02em;
+    }
+    .map-widget__subtitle {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      color: #484f58;
+      letter-spacing: 0.02em;
+    }
+    #usa-map {
+      width: 100%;
+      height: 600px;
+      position: relative;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body>
+<!-- ========== MAP WIDGET — drop this block into any page ========== -->
+<div class="map-widget">
+  <div class="map-widget__header">
+    <div class="map-widget__header-left">
+      <div class="map-widget__dot"></div>
+      <span class="map-widget__title">Server Placement Map</span>
+    </div>
+    <span class="map-widget__subtitle">United States · Interactive</span>
+  </div>
+  <div id="usa-map"></div>
+</div>
+<!-- ========== /MAP WIDGET ========== -->
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<script src="https://d3js.org/topojson.v3.min.js"></script>
+<script>
+(function(containerId){
+  const container = d3.select("#" + containerId);
+  const width = container.node().clientWidth;
+  const height = container.node().clientHeight;
+
+  const svg = container.append("svg")
+    .attr("width", width)
+    .attr("height", height)
+    .style("background", "#141820")
+    .style("cursor", "grab")
+    .style("border-radius", "12px");
+
+  const g = svg.append("g");
+  g.style("will-change", "transform");
+
+  // Tooltip
+  const tooltip = container.append("div")
+    .style("position", "absolute")
+    .style("pointer-events","none")
+    .style("background","rgba(20, 24, 36, 0.95)")
+    .style("backdrop-filter","blur(12px)")
+    .style("border","1px solid rgba(99,179,237,0.25)")
+    .style("padding","10px 14px")
+    .style("border-radius","8px")
+    .style("font-family","'Inter', sans-serif")
+    .style("font-size","13px")
+    .style("letter-spacing","-0.01em")
+    .style("line-height","1.5")
+    .style("color","#e1e4e8")
+    .style("box-shadow","0 4px 20px rgba(0,0,0,0.5)")
+    .style("left","0").style("top","0")
+    .style("will-change","transform")
+    .style("display","none");
+
+  // Perf: cache layout rect to avoid reflow on every mousemove
+  let cachedRect = container.node().getBoundingClientRect();
+  window.addEventListener("resize", () => { cachedRect = container.node().getBoundingClientRect(); }, { passive: true });
+  // Perf: rAF-throttled tooltip positioning via GPU-accelerated transform
+  let tooltipRaf = 0;
+  function moveTooltip(event) {
+    cancelAnimationFrame(tooltipRaf);
+    tooltipRaf = requestAnimationFrame(() => {
+      const x = event.clientX - cachedRect.left + 12;
+      const y = event.clientY - cachedRect.top + 16;
+      tooltip.style("transform", `translate3d(${x}px,${y}px,0)`);
+    });
+  }
+
+  const projection = d3.geoAlbersUsa().scale(1100).translate([width/2, height/2]);
+  const path = d3.geoPath().projection(projection);
+
+  const abbr = {
+    "Alabama":"AL","Alaska":"AK","Arizona":"AZ","Arkansas":"AR","California":"CA",
+    "Colorado":"CO","Connecticut":"CT","Delaware":"DE","Florida":"FL","Georgia":"GA",
+    "Hawaii":"HI","Idaho":"ID","Illinois":"IL","Indiana":"IN","Iowa":"IA",
+    "Kansas":"KS","Kentucky":"KY","Louisiana":"LA","Maine":"ME","Maryland":"MD",
+    "Massachusetts":"MA","Michigan":"MI","Minnesota":"MN","Mississippi":"MS","Missouri":"MO",
+    "Montana":"MT","Nebraska":"NE","Nevada":"NV","New Hampshire":"NH","New Jersey":"NJ",
+    "New Mexico":"NM","New York":"NY","North Carolina":"NC","North Dakota":"ND","Ohio":"OH",
+    "Oklahoma":"OK","Oregon":"OR","Pennsylvania":"PA","Rhode Island":"RI","South Carolina":"SC",
+    "South Dakota":"SD","Tennessee":"TN","Texas":"TX","Utah":"UT","Vermont":"VT",
+    "Virginia":"VA","Washington":"WA","West Virginia":"WV","Wisconsin":"WI","Wyoming":"WY"
+  };
+
+  // Zoom buttons
+  const zoomControls = container.append("div")
+    .style("position","absolute")
+    .style("top","10px")
+    .style("left","10px")
+    .style("display","flex")
+    .style("flex-direction","column")
+    .style("gap","4px");
+
+  function zoomBtn(label, factor) {
+    zoomControls.append("button")
+      .text(label)
+      .style("background","rgba(30,35,50,0.85)")
+      .style("backdrop-filter","blur(8px)")
+      .style("color","#63b3ed")
+      .style("border","1px solid rgba(99,179,237,0.2)")
+      .style("padding","6px 12px")
+      .style("border-radius","6px")
+      .style("cursor","pointer")
+      .style("font-family","'JetBrains Mono', monospace")
+      .style("font-size","15px")
+      .style("font-weight","500")
+      .style("transition","all 0.2s ease")
+      .on("mouseover", function(){ d3.select(this).style("background","rgba(99,179,237,0.15)").style("border-color","rgba(99,179,237,0.5)"); })
+      .on("mouseout", function(){ d3.select(this).style("background","rgba(30,35,50,0.85)").style("border-color","rgba(99,179,237,0.2)"); })
+      .on("click",()=> svg.transition().duration(300).call(zoom.scaleBy, factor));
+  }
+  zoomBtn("+", 1.5);
+  zoomBtn("−", 0.7);
+
+  Promise.all([
+    d3.json("https://cdn.jsdelivr.net/npm/us-atlas@3/states-10m.json"),
+    d3.json("https://cdn.jsdelivr.net/npm/visionscarto-world-atlas@0.1.0/world/rivers-50m.json").catch(()=>null),
+    d3.json("https://cdn.jsdelivr.net/npm/visionscarto-world-atlas@0.1.0/world/lakes-50m.json").catch(()=>null)
+  ]).then(([us, riversTopo, lakesTopo]) => {
+    const states = topojson.feature(us, us.objects.states).features;
+    const nationFeatures = topojson.feature(us, us.objects.nation).features;
+
+    // Nation outline / water bodies background
+    g.append("g")
+      .selectAll("path.water")
+      .data(nationFeatures)
+      .join("path")
+      .attr("class","water")
+      .attr("d", path)
+      .attr("fill","#1a2332");
+
+    // States
+    const statePaths = g.append("g")
+      .selectAll("path.state")
+      .data(states)
+      .join("path")
+      .attr("class","state")
+      .attr("d", path)
+      .attr("fill","#2563eb")
+      .attr("fill-opacity",0.6)
+      .attr("stroke","rgba(99,179,237,0.3)")
+      .attr("stroke-width",0.8)
+      .style("transition","transform 0.25s ease, filter 0.25s ease")
+      .style("transform-origin","center center")
+      .style("transform-box","fill-box")
+      .on("mouseover",(event,d)=>{
+        d3.select(event.currentTarget).raise();
+        d3.select(event.currentTarget)
+          .attr("stroke","#f87171")
+          .attr("stroke-width",1.5)
+          .attr("fill","#ef4444")
+          .attr("fill-opacity",0.85)
+          .style("transform","translateY(-4px) scale(1.015)")
+          .style("filter","drop-shadow(0 4px 6px rgba(0,0,0,0.4)) drop-shadow(0 0 8px rgba(239,68,68,0.5))");
+        tooltip.style("display","block")
+               .html(`<div style="font-weight:600;font-size:14px;margin-bottom:4px;color:#f87171;letter-spacing:-0.02em">${d.properties.name}</div><div style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#484f58;font-style:italic">(soon)</div>`);
+      })
+      .on("mousemove",(event)=>{ moveTooltip(event); })
+      .on("mouseout",(event,d)=>{
+        d3.select(event.currentTarget)
+          .attr("stroke","rgba(99,179,237,0.3)")
+          .attr("stroke-width",0.8)
+          .attr("fill","#2563eb")
+          .attr("fill-opacity",0.6)
+          .style("transform","translateY(0) scale(1)")
+          .style("filter","none");
+        tooltip.style("display","none");
+      })
+      .on("click",(event,d)=>alert("State: "+abbr[d.properties.name]));
+
+    // Lakes (Natural Earth)
+    if (lakesTopo) {
+      const lakeKey = Object.keys(lakesTopo.objects)[0];
+      const lakeFeatures = topojson.feature(lakesTopo, lakesTopo.objects[lakeKey]).features;
+      g.append("g").attr("class","ne-lakes")
+        .selectAll("path")
+        .data(lakeFeatures)
+        .join("path")
+        .attr("d", path)
+        .attr("fill","#15202e")
+        .attr("stroke","rgba(59,130,246,0.15)")
+        .attr("stroke-width",0.5)
+        .style("pointer-events","none");
+    }
+
+    // Rivers (Natural Earth)
+    if (riversTopo) {
+      const riverKey = Object.keys(riversTopo.objects)[0];
+      const riverFeatures = topojson.feature(riversTopo, riversTopo.objects[riverKey]).features;
+      g.append("g").attr("class","ne-rivers")
+        .selectAll("path")
+        .data(riverFeatures)
+        .join("path")
+        .attr("d", path)
+        .attr("fill","none")
+        .attr("stroke","rgba(59,130,246,0.25)")
+        .attr("stroke-width",0.7)
+        .attr("stroke-linecap","round")
+        .attr("stroke-linejoin","round")
+        .style("pointer-events","none");
+    }
+
+    // State labels
+    g.append("g")
+      .selectAll("text")
+      .data(states)
+      .join("text")
+      .attr("transform", d=>{
+        const [x,y] = path.centroid(d);
+        return `translate(${x},${y})`;
+      })
+      .text(d=>abbr[d.properties.name]||"")
+      .attr("fill","#e1e4e8")
+      .attr("stroke","rgba(20,24,36,0.7)")
+      .attr("stroke-width",2.5)
+      .attr("font-weight","600")
+      .attr("font-size","11px")
+      .attr("font-family","'JetBrains Mono', monospace")
+      .attr("letter-spacing","0.5px")
+      .attr("text-anchor","middle")
+      .style("paint-order","stroke")
+      .style("pointer-events","none")
+      .style("text-transform","uppercase");
+
+    // Major cities
+    const cities = [
+      { name: "New York", lat: 40.7128, lon: -74.0060 },
+      { name: "Los Angeles", lat: 34.0522, lon: -118.2437 },
+      { name: "Chicago", lat: 41.8781, lon: -87.6298 },
+      { name: "Houston", lat: 29.7604, lon: -95.3698 },
+      { name: "Phoenix", lat: 33.4484, lon: -112.0740 },
+      { name: "Philadelphia", lat: 39.9526, lon: -75.1652 },
+      { name: "San Antonio", lat: 29.4241, lon: -98.4936 },
+      { name: "San Diego", lat: 32.7157, lon: -117.1611 },
+      { name: "Dallas", lat: 32.7767, lon: -96.7970 },
+      { name: "San Jose", lat: 37.3382, lon: -121.8863 },
+      { name: "Austin", lat: 30.2672, lon: -97.7431 },
+      { name: "Seattle", lat: 47.6062, lon: -122.3321 },
+      { name: "Denver", lat: 39.7392, lon: -104.9903 },
+      { name: "Boston", lat: 42.3601, lon: -71.0589 },
+      { name: "Miami", lat: 25.7617, lon: -80.1918 },
+      { name: "Atlanta", lat: 33.7490, lon: -84.3880 },
+      { name: "Las Vegas", lat: 36.1699, lon: -115.1398 },
+      { name: "Portland", lat: 45.5152, lon: -122.6784 },
+      { name: "Detroit", lat: 42.3314, lon: -83.0458 },
+      { name: "Minneapolis", lat: 44.9778, lon: -93.2650 },
+      { name: "Charlotte", lat: 35.2271, lon: -80.8431 },
+      { name: "San Francisco", lat: 37.7749, lon: -122.4194 },
+      { name: "Washington DC", lat: 38.9072, lon: -77.0369 },
+      { name: "Nashville", lat: 36.1627, lon: -86.7816 },
+      { name: "Salt Lake City", lat: 40.7608, lon: -111.8910 },
+    ].map(c => {
+      const projected = projection([c.lon, c.lat]);
+      return { ...c, projected };
+    }).filter(c => c.projected);
+
+    // Glow filter for cities
+    const defs = svg.append("defs");
+    const glow = defs.append("filter").attr("id","city-glow")
+      .attr("x","-100%").attr("y","-100%").attr("width","300%").attr("height","300%");
+    glow.append("feGaussianBlur").attr("stdDeviation","3").attr("result","blur");
+    glow.append("feMerge").selectAll("feMergeNode")
+      .data(["blur","SourceGraphic"]).join("feMergeNode")
+      .attr("in", d=>d);
+
+    const cityGroup = g.append("g").attr("class","cities");
+
+    // Outer glow
+    cityGroup.selectAll("circle.glow")
+      .data(cities)
+      .join("circle")
+      .attr("class","glow")
+      .attr("cx", d => d.projected[0])
+      .attr("cy", d => d.projected[1])
+      .attr("r", 6)
+      .attr("fill","rgba(251,191,36,0.3)")
+      .style("pointer-events","none");
+
+    // City dot
+    cityGroup.selectAll("circle.city")
+      .data(cities)
+      .join("circle")
+      .attr("class","city")
+      .attr("cx", d => d.projected[0])
+      .attr("cy", d => d.projected[1])
+      .attr("r", 3)
+      .attr("fill","#fbbf24")
+      .attr("stroke","#0f1117")
+      .attr("stroke-width",1)
+      .style("filter","url(#city-glow)")
+      .style("cursor","pointer")
+      .on("mouseover", function(event, d) {
+        d3.select(this).transition().duration(150).attr("r",5).attr("fill","#fde68a");
+        tooltip.style("display","block")
+               .html(`<div style="font-weight:600;font-size:13px;color:#fbbf24;letter-spacing:-0.02em">${d.name}</div><div style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#8b949e;margin-top:3px">${d.lat.toFixed(2)}°N, ${Math.abs(d.lon).toFixed(2)}°W</div>`);
+      })
+      .on("mousemove", (event) => { moveTooltip(event); })
+      .on("mouseout", function() {
+        d3.select(this).transition().duration(150).attr("r",3).attr("fill","#fbbf24");
+        tooltip.style("display","none");
+      });
+
+    // City labels
+    cityGroup.selectAll("text.city-label")
+      .data(cities)
+      .join("text")
+      .attr("class","city-label")
+      .attr("x", d => d.projected[0] + 6)
+      .attr("y", d => d.projected[1] + 1)
+      .text(d => d.name)
+      .attr("fill","#d1d5db")
+      .attr("stroke","rgba(15,17,23,0.8)")
+      .attr("stroke-width",2.5)
+      .attr("font-family","'Inter', sans-serif")
+      .attr("font-size","8px")
+      .attr("font-weight","500")
+      .attr("letter-spacing","0.02em")
+      .style("paint-order","stroke")
+      .style("pointer-events","none");
+  });
+
+  const zoom = d3.zoom()
+    .scaleExtent([0.5,8])
+    .on("zoom",(event)=>{
+      g.attr("transform",event.transform);
+      // Keep tooltip following cursor during drag
+      if (event.sourceEvent && tooltip.style("display") !== "none") {
+        moveTooltip(event.sourceEvent);
+      }
+    })
+    .on("end", () => { cachedRect = container.node().getBoundingClientRect(); });
+
+  svg.call(zoom);
+
+})("usa-map");
+</script>
+</body>
+</html>
